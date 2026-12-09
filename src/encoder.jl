@@ -8,8 +8,10 @@ Encode colorant sequence `src` as sixel sequence and write it into a writable io
 - `io`: the output io-like object, which is expected to be writable. Typical choices are: `stdout`,
   `IOBuffer` and `IOStream`. The default value is `stdout`.
 - `src`: generic container object(e.g., `AbstractArray`) that contains the colorant sequence.
-- `encoder::AbstractSixelEncoder`: the sixel encoder. Currently, only
-  [`LibSixelEncoder`](@ref Sixel.LibSixel.LibSixelEncoder) is available.
+- `encoder::AbstractSixelEncoder`: the sixel encoder. The default is
+  [`LibSixelEncoder`](@ref Sixel.LibSixel.LibSixelEncoder). For animation,
+  [`JuliaSixelEncoder`](@ref Sixel.JuliaSixel.JuliaSixelEncoder) reuses one palette across frames
+  and is much faster.
 
 !!! warning
     `sixel_encode` for tiny images (including vectors) is undefined behavior; sixel format requires
@@ -87,6 +89,8 @@ function sixel_encode(
         # libsixel is a C library and assumes row-major memory order, thus `collect` the data into
         # contiguous memeory layout already makes a transpose.
         bytes = transpose ? convert(AT, img) : convert(AT, PermutedDimsArray(img, (2, 1)))
+    elseif enc isa JuliaSixelEncoder
+        bytes = transpose ? PermutedDimsArray(img, (2, 1)) : img
     else
         throw(ArgumentError("Unsupported encoder type $(typeof(enc)). Please open an issue for this."))
     end

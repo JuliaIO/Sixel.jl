@@ -20,6 +20,18 @@ This package exports two functions: `sixel_encode` and `sixel_decode`.
 - `sixel_encode` converts the input array into sixel format sequence.
 - `sixel_decode` converts the input sixel format sequence into colorant array.
 
+## Animation
+
+The default encoder fits a new palette to every image. For animation, fit one palette to a few
+sample frames and reuse it, which is much faster and keeps colors from flickering between frames:
+
+```julia
+enc = Sixel.JuliaSixelEncoder(Sixel.SixelPalette(sample_frames))
+for frame in frames
+    sixel_encode(frame, enc)
+end
+```
+
 ## Terminals that support sixel
 
 One important thing about sixel is that not all terminals support sixel control sequence. The

@@ -17,5 +17,6 @@ end
 
 @testset "Sixel.jl" begin
     include("backend/libsixel.jl")
+    include("backend/julia.jl")
     # include("fileio.jl") # need upstream registration
 end
