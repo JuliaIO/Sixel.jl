@@ -17,17 +17,19 @@ const LUTN = 64
 """
     SixelPalette(samples; ncolors=256, fixed=())
 
-Fit a sixel palette of at most `ncolors` colors to `samples`, an image or a collection of images
-(for example, a few frames of an animation). Colors listed in `fixed` are always included.
+Fit a sixel palette of at most `ncolors` (up to 256) colors to `samples`, which is either one
+image (an array of colors or numbers) or a collection of images, for example a few frames of an
+animation. Colors listed in `fixed` are always included; when there are `ncolors` of them, they
+are the whole palette. `iterations` sets how many k-means rounds refine the other colors.
 
 Use it with [`JuliaSixelEncoder`](@ref) to encode many images with the same palette.
 """
 struct SixelPalette
-    colors::Vector{NTuple{3,Float32}}   # gamma space, after rounding to what sixel can express
-    percent::Vector{NTuple{3,Int}}      # as sent to the terminal
-    lut::Vector{UInt8}                  # gamma-space grid cell to palette index
+    percent::Vector{NTuple{3,Int}}   # as sent to the terminal
+    lut::Vector{UInt8}               # gamma-space grid cell to palette index
+    defs::Vector{UInt8}              # the palette's color definitions in sixel
 end
-Base.length(p::SixelPalette) = length(p.colors)
+Base.length(p::SixelPalette) = length(p.percent)
 
 SixelPalette(img::AbstractArray{<:Union{Colorant,Real}}; kwargs...) = SixelPalette((img,); kwargs...)
 
@@ -38,26 +40,27 @@ function SixelPalette(samples; ncolors::Integer=256, fixed=(), iterations::Integ
 
     hist = zeros(Float32, LUTN^3)
     for img in samples
-        n = length(img)
-        step = max(1, n ÷ 300_000)
-        # Keep the stride from lining up with image columns, which would sample one row only.
-        while step > 1 && gcd(step, size(img, 1)) != 1
+        step = max(1, length(img) ÷ 300_000)
+        # A stride that shares a large factor with the column height would skip most rows.
+        while gcd(step, size(img, 1)) > 4
             step += 1
         end
-        for i in 1:step:n
+        for i in firstindex(img):step:lastindex(img)
             g = _gamma(img[i]) .* (LUTN - 1)
             hist[_cell(round.(g)...)] += 1f0
         end
     end
     cells = findall(>(0f0), hist)
+    isempty(cells) && isempty(fixedpts) && throw(ArgumentError("`samples` contains no pixels"))
     pts = [_cellcolor(i) for i in cells]
     # Flatten the weights so small but important features (lights, highlights) still get entries.
     wts = sqrt.(hist[cells])
 
     k = ncolors - length(fixedpts)
-    centers = length(pts) <= k ? pts : _kmeans(pts, wts, k, iterations)
+    centers = k == 0 ? NTuple{3,Float32}[] : length(pts) <= k ? pts : _kmeans(pts, wts, k, iterations)
 
-    percent = map(c -> round.(Int, clamp.(c, 0f0, 1f0) .^ 2 .* 100), vcat(fixedpts, centers))
+    # Sixel colors are whole percentages, so close colors can round to the same entry.
+    percent = unique!(map(c -> round.(Int, c .^ 2 .* 100), vcat(fixedpts, centers)))
     colors = map(p -> Float32.(sqrt.(p ./ 100)), percent)
     lut = Vector{UInt8}(undef, LUTN^3)
     _tforeach(LUTN^3) do w, nw
@@ -65,14 +68,23 @@ function SixelPalette(samples; ncolors::Integer=256, fixed=(), iterations::Integ
             @inbounds lut[i] = _nearest(colors, _cellcolor(i)) - 1
         end
     end
-    return SixelPalette(colors, percent, lut)
+    defs = UInt8[]
+    for (i, p) in enumerate(percent)
+        append!(defs, "#$(i - 1);2;$(p[1]);$(p[2]);$(p[3])")
+    end
+    return SixelPalette(percent, lut, defs)
 end
 
+# Integers are 0-255 gray levels, as in the libsixel encoder.
+@inline _gamma(c::Integer) = _gamma(Gray{Float32}(c / 255f0))
+@inline _gamma(c::Bool) = _gamma(Gray{Float32}(c))
 @inline _gamma(c::Real) = _gamma(Gray{Float32}(c))
 @inline function _gamma(c::Colorant)
     rgb = convert(RGB{Float32}, color(c))
-    return (sqrt(clamp(red(rgb), 0f0, 1f0)), sqrt(clamp(green(rgb), 0f0, 1f0)), sqrt(clamp(blue(rgb), 0f0, 1f0)))
+    return (_unit(red(rgb)), _unit(green(rgb)), _unit(blue(rgb)))
 end
+# Square root of a channel clamped to 0..1; NaN maps to 0.
+@inline _unit(v::Float32) = ifelse(v > 0f0, sqrt(min(v, 1f0)), 0f0)
 
 @inline _cell(r, g, b) = 1 + unsafe_trunc(Int, r) + LUTN * (unsafe_trunc(Int, g) + LUTN * unsafe_trunc(Int, b))
 @inline _cellcolor(i) =
@@ -166,7 +178,7 @@ JuliaSixelEncoder(palette::SixelPalette; dither::Bool=true) =
 
 const BAYER4 = Float32[0 8 2 10; 12 4 14 6; 3 11 1 9; 15 7 13 5] ./ 16f0
 
-function (enc::JuliaSixelEncoder)(io::IO, img::AbstractMatrix; kwargs...)
+function (enc::JuliaSixelEncoder)(io::IO, img::AbstractMatrix)
     H, W = size(img)
     _resize!(enc, H, W)
     pal = enc.palette
@@ -194,9 +206,7 @@ function (enc::JuliaSixelEncoder)(io::IO, img::AbstractMatrix; kwargs...)
     buf = enc.buf
     empty!(buf)
     append!(buf, "\ePq\"1;1;$W;$H")
-    for (i, p) in enumerate(pal.percent)
-        append!(buf, "#$(i - 1);2;$(p[1]);$(p[2]);$(p[3])")
-    end
+    append!(buf, pal.defs)
     for band in enc.bands
         append!(buf, band)
     end
