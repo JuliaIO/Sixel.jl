@@ -19,6 +19,9 @@ using .TerminalTools
 include("backend/libsixel/LibSixel.jl")
 using .LibSixel
 
+include("backend/julia/JuliaSixel.jl")
+using .JuliaSixel
+
 
 # Eventually we will rewrite everything in pure Julia :)
 default_encoder(::AbstractArray) = LibSixel.LibSixelEncoder()
