@@ -6,7 +6,7 @@ mutable struct SixelAllocator
         ptr_ref = Ref{Ptr{C.sixel_allocator_t}}(1)
         status = C.sixel_allocator_new(ptr_ref, C_NULL, C_NULL, C_NULL, C_NULL)
         check_status(status)
-        new(ptr_ref[])
+        finalizer(a -> C.sixel_allocator_unref(a.ptr), new(ptr_ref[]))
     end
 end
 

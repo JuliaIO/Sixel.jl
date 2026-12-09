@@ -27,12 +27,20 @@ function (enc::LibSixelEncoder)(io::T, bytes::Matrix) where {T<:IO}
     depth = 3 # unused
 
     dither = SixelDither(bytes, height, width, pixelformat, quality_mode; allocator=enc.allocator)
-
-    fn_write_cb = @cfunction(sixel_write_callback_function, Cint, (Ptr{Cchar}, Cint, Ref{T}))
-    output = SixelOutput(fn_write_cb, Ref{T}(io); allocator=enc.allocator)
-
-    status = C.sixel_encode(bytes, height, width, depth, dither.ptr, output.ptr)
-    check_status(status)
+    try
+        fn_write_cb = @cfunction(sixel_write_callback_function, Cint, (Ptr{Cchar}, Cint, Ref{T}))
+        # libsixel keeps a pointer to this and calls back into it while encoding.
+        io_ref = Ref{T}(io)
+        output = SixelOutput(fn_write_cb, io_ref; allocator=enc.allocator)
+        try
+            status = GC.@preserve io_ref C.sixel_encode(bytes, height, width, depth, dither.ptr, output.ptr)
+            check_status(status)
+        finally
+            C.sixel_output_unref(output.ptr)
+        end
+    finally
+        C.sixel_dither_unref(dither.ptr)
+    end
 
     return nothing
 end
